@@ -1,0 +1,44 @@
+<?php
+
+namespace App\Providers;
+
+use Illuminate\Support\ServiceProvider;
+
+class NativeServiceProvider extends ServiceProvider
+{
+    /**
+     * Register services.
+     */
+    public function register(): void
+    {
+        //
+    }
+
+    /**
+     * Bootstrap services.
+     */
+    public function boot(): void
+    {
+        //
+    }
+
+    /**
+     * The NativePHP plugins to enable.
+     *
+     * @return array<int, class-string<\Illuminate\Support\ServiceProvider>>
+     */
+    public function plugins(): array
+    {
+        return [
+            \Native\Mobile\Providers\BrowserServiceProvider::class,
+            \Native\Mobile\Providers\CameraServiceProvider::class,
+            \Native\Mobile\Providers\DeviceServiceProvider::class,
+            \Native\Mobile\Providers\DialogServiceProvider::class,
+            \Native\Mobile\Providers\FileServiceProvider::class,
+            \Native\Mobile\Providers\MicrophoneServiceProvider::class,
+            \Native\Mobile\Providers\NetworkServiceProvider::class,
+            \Native\Mobile\Providers\ShareServiceProvider::class,
+            \Native\Mobile\Providers\SystemServiceProvider::class,
+        ];
+    }
+}

@@ -1,0 +1,160 @@
+<template>
+    <section class="stack">
+        <article class="card">
+            <h2>System Lab</h2>
+            <p class="muted">Device info, haptics, dialogs, browser, share sheet, and premium API stubs.</p>
+
+            <div class="row wrap">
+                <button class="btn" @click="refreshDeviceInfo">Refresh Device Info</button>
+                <button class="btn btn-outline" @click="vibrate">Haptic/Vibrate</button>
+                <button class="btn btn-outline" @click="toggleFlashlight">Toggle Flashlight</button>
+            </div>
+
+            <div class="row wrap">
+                <button class="btn btn-outline" @click="showAlert">Dialog Alert</button>
+                <button class="btn btn-outline" @click="showToast">Toast</button>
+                <button class="btn btn-outline" @click="openSettings">Open App Settings</button>
+            </div>
+
+            <div class="row wrap">
+                <button class="btn btn-outline" @click="openExternalBrowser">External Browser</button>
+                <button class="btn btn-outline" @click="openInAppBrowser">In-App Browser</button>
+                <button class="btn btn-outline" @click="shareSummary">Share URL</button>
+            </div>
+
+            <p class="muted" v-if="actionMessage">{{ actionMessage }}</p>
+            <p class="error" v-if="actionError">{{ actionError }}</p>
+        </article>
+
+        <article class="card">
+            <h3>Device Snapshot</h3>
+            <pre class="code-block">{{ runtimeStore.deviceInfo }}</pre>
+            <pre class="code-block">{{ runtimeStore.batteryInfo }}</pre>
+        </article>
+
+        <article class="card">
+            <h3>Lifecycle Events</h3>
+            <p class="muted" v-if="runtimeStore.lifecycleEvents.length === 0">No lifecycle events yet.</p>
+            <ul class="plain-list" v-else>
+                <li v-for="entry in runtimeStore.lifecycleEvents.slice(0, 10)" :key="entry.at + entry.event">
+                    <code>{{ entry.event }}</code> at {{ entry.at }}
+                </li>
+            </ul>
+        </article>
+
+        <article class="card">
+            <h3>Network Transition Log</h3>
+            <p class="muted" v-if="runtimeStore.networkEvents.length === 0">No network transitions yet.</p>
+            <ul class="plain-list" v-else>
+                <li v-for="entry in runtimeStore.networkEvents.slice(0, 10)" :key="entry.at + entry.event">
+                    <code>{{ entry.event }}</code> ({{ entry.status.type }}) at {{ entry.at }}
+                </li>
+            </ul>
+        </article>
+
+        <article class="card">
+            <h3>Premium API Stubs</h3>
+            <div class="row wrap">
+                <button class="btn btn-outline" @click="checkPremiumStubs">Run Stub Checks</button>
+            </div>
+            <pre class="code-block" v-if="premiumReport">{{ premiumReport }}</pre>
+        </article>
+    </section>
+</template>
+
+<script setup>
+import { ref } from 'vue';
+import {
+    browserAdapter,
+    deviceAdapter,
+    dialogAdapter,
+    geolocationAdapter,
+    pushAdapter,
+    scannerAdapter,
+    shareAdapter,
+    systemAdapter,
+} from '@/adapters';
+import { useRuntimeStore } from '@/stores/runtime';
+
+const runtimeStore = useRuntimeStore();
+
+const actionMessage = ref('');
+const actionError = ref('');
+const premiumReport = ref('');
+
+function setFeedback(message = '', error = '') {
+    actionMessage.value = message;
+    actionError.value = error;
+}
+
+async function refreshDeviceInfo() {
+    await runtimeStore.refreshDeviceInfo();
+    setFeedback('Device information refreshed.');
+}
+
+async function vibrate() {
+    const ok = await deviceAdapter.vibrate();
+    setFeedback(ok ? 'Vibration triggered.' : '', ok ? '' : 'Vibration not supported.');
+}
+
+async function toggleFlashlight() {
+    const result = await deviceAdapter.flashlight();
+    if (result?.success) {
+        setFeedback(`Flashlight state: ${result.state ? 'on' : 'off'}`);
+        return;
+    }
+
+    setFeedback('', 'Flashlight call failed or unsupported.');
+}
+
+async function showAlert() {
+    await dialogAdapter.alert('System Lab', 'Alert and dialog functionality is working.');
+    setFeedback('Alert requested.');
+}
+
+async function showToast() {
+    await dialogAdapter.toast('Native toast requested from System Lab.', 'short');
+    setFeedback('Toast requested.');
+}
+
+async function openSettings() {
+    const ok = await systemAdapter.openAppSettings();
+    setFeedback(ok ? 'Opened app settings.' : '', ok ? '' : 'Open settings unsupported in web mode.');
+}
+
+async function openExternalBrowser() {
+    await browserAdapter.openExternal('https://nativephp.com/docs/mobile');
+    setFeedback('External browser opened.');
+}
+
+async function openInAppBrowser() {
+    await browserAdapter.openInApp('https://laravel.com/docs');
+    setFeedback('In-app browser requested.');
+}
+
+async function shareSummary() {
+    const ok = await shareAdapter.shareUrl(
+        'NativePHP Mobile Lab',
+        'Testing NativePHP mobile capabilities',
+        'https://nativephp.com/docs/mobile'
+    );
+
+    setFeedback(ok ? 'Share sheet requested.' : '', ok ? '' : 'Sharing unsupported.');
+}
+
+async function checkPremiumStubs() {
+    const [geo, push, scanner] = await Promise.all([
+        geolocationAdapter.check(),
+        pushAdapter.check(),
+        scannerAdapter.check(),
+    ]);
+
+    premiumReport.value = JSON.stringify({
+        geolocation: geo,
+        push,
+        scanner,
+    }, null, 2);
+
+    setFeedback('Premium stubs checked.');
+}
+</script>

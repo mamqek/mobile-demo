@@ -1,0 +1,11 @@
+export { browserAdapter } from '@/adapters/browserAdapter';
+export { cameraAdapter } from '@/adapters/cameraAdapter';
+export { deviceAdapter } from '@/adapters/deviceAdapter';
+export { dialogAdapter } from '@/adapters/dialogAdapter';
+export { fileAdapter } from '@/adapters/fileAdapter';
+export { microphoneAdapter } from '@/adapters/microphoneAdapter';
+export { networkAdapter } from '@/adapters/networkAdapter';
+export { secureStorageAdapter } from '@/adapters/secureStorageAdapter';
+export { shareAdapter } from '@/adapters/shareAdapter';
+export { systemAdapter } from '@/adapters/systemAdapter';
+export { geolocationAdapter, pushAdapter, scannerAdapter } from '@/adapters/premiumStubs';

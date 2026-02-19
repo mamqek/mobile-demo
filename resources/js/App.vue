@@ -1,0 +1,59 @@
+<template>
+    <AppShell>
+        <section class="status-strip" v-if="authStore.isAuthenticated">
+            <span :class="runtimeStore.networkStatus.connected ? 'badge badge-ok' : 'badge badge-warn'">
+                {{ runtimeStore.networkStatus.connected ? 'Online' : 'Offline' }}
+            </span>
+            <span class="badge">Platform: {{ runtimeStore.platform }}</span>
+            <span class="badge">Queue: {{ queueStore.pendingCount }}</span>
+        </section>
+
+        <RouterView />
+    </AppShell>
+</template>
+
+<script setup>
+import { onBeforeUnmount, onMounted, watch } from 'vue';
+import { RouterView } from 'vue-router';
+import AppShell from '@/components/AppShell.vue';
+import { useAuthStore } from '@/stores/auth';
+import { useQueueStore } from '@/stores/queue';
+import { useRuntimeStore } from '@/stores/runtime';
+import { useInspectionsStore } from '@/stores/inspections';
+import { trackTelemetry } from '@/services/telemetryService';
+
+const appStartedAt = performance.now();
+
+const authStore = useAuthStore();
+const queueStore = useQueueStore();
+const runtimeStore = useRuntimeStore();
+const inspectionsStore = useInspectionsStore();
+
+onMounted(async () => {
+    queueStore.initialize();
+    await runtimeStore.initialize();
+
+    if (authStore.isAuthenticated) {
+        await inspectionsStore.fetchInspections();
+    }
+
+    await trackTelemetry('app_cold_start_ms', Math.round(performance.now() - appStartedAt), {
+        route: window.location.pathname,
+    });
+});
+
+watch(
+    () => [runtimeStore.networkStatus.connected, authStore.isAuthenticated],
+    async ([connected, authenticated]) => {
+        if (connected && authenticated) {
+            await queueStore.flush();
+            await inspectionsStore.fetchInspections();
+        }
+    },
+    { immediate: true }
+);
+
+onBeforeUnmount(() => {
+    runtimeStore.disposeObservers();
+});
+</script>
