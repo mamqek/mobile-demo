@@ -1,6 +1,9 @@
 import { defineStore } from 'pinia';
 import { apiClient } from '@/services/apiClient';
 import { trackTelemetry } from '@/services/telemetryService';
+import { useAuthStore } from '@/stores/auth';
+import { networkAdapter } from '@/adapters';
+import { normalizeErrorMessage } from '@/utils/normalizeErrorMessage';
 
 const STORAGE_KEY = 'nativephp_mobile_lab_sync_queue_v1';
 const RETRY_BASE_MS = 1500;
@@ -24,6 +27,22 @@ function buildId() {
 
 function nextRetryDelay(retryCount) {
     return Math.min(RETRY_BASE_MS * 2 ** retryCount, RETRY_MAX_MS);
+}
+
+function normalizeQueueItem(item) {
+    return {
+        id: item?.id || buildId(),
+        op: item?.op || 'unknown',
+        payload: item?.payload || {},
+        status: item?.status || 'pending',
+        retry_count: Number.isFinite(item?.retry_count) ? item.retry_count : 0,
+        created_at: item?.created_at || nowIso(),
+        next_retry_at: item?.next_retry_at || nowIso(),
+        last_error: item?.last_error || null,
+        sent_at: item?.sent_at || null,
+        requires_auth: typeof item?.requires_auth === 'boolean' ? item.requires_auth : true,
+        blocked_reason: item?.blocked_reason || null,
+    };
 }
 
 export const useQueueStore = defineStore('queue', {
@@ -53,7 +72,7 @@ export const useQueueStore = defineStore('queue', {
 
             const raw = localStorage.getItem(STORAGE_KEY);
             const parsed = safeParse(raw, []);
-            this.items = Array.isArray(parsed) ? parsed : [];
+            this.items = Array.isArray(parsed) ? parsed.map((item) => normalizeQueueItem(item)) : [];
             this.initialized = true;
         },
 
@@ -61,10 +80,10 @@ export const useQueueStore = defineStore('queue', {
             localStorage.setItem(STORAGE_KEY, JSON.stringify(this.items));
         },
 
-        enqueue(op, payload) {
+        enqueue(op, payload, options = {}) {
             this.initialize();
 
-            const item = {
+            const item = normalizeQueueItem({
                 id: buildId(),
                 op,
                 payload,
@@ -73,7 +92,9 @@ export const useQueueStore = defineStore('queue', {
                 created_at: nowIso(),
                 next_retry_at: nowIso(),
                 last_error: null,
-            };
+                requires_auth: options.requiresAuth ?? true,
+                blocked_reason: null,
+            });
 
             this.items.unshift(item);
             this.persist();
@@ -88,20 +109,28 @@ export const useQueueStore = defineStore('queue', {
 
             item.status = 'sent';
             item.last_error = null;
+            item.blocked_reason = null;
             item.sent_at = nowIso();
             this.persist();
         },
 
-        markFailed(itemId, message) {
+        markFailed(itemId, message, blockedReason = null) {
             const item = this.items.find((entry) => entry.id === itemId);
             if (!item) {
                 return;
             }
 
             item.status = 'failed';
-            item.retry_count += 1;
             item.last_error = message || 'Unknown queue error';
-            item.next_retry_at = new Date(Date.now() + nextRetryDelay(item.retry_count)).toISOString();
+            item.blocked_reason = blockedReason;
+
+            if (blockedReason) {
+                item.next_retry_at = nowIso();
+            } else {
+                item.retry_count += 1;
+                item.next_retry_at = new Date(Date.now() + nextRetryDelay(item.retry_count)).toISOString();
+            }
+
             this.persist();
         },
 
@@ -113,11 +142,20 @@ export const useQueueStore = defineStore('queue', {
 
             item.status = 'pending';
             item.next_retry_at = nowIso();
+            item.blocked_reason = null;
+            item.last_error = null;
             this.persist();
         },
 
         clearSent() {
             this.items = this.items.filter((item) => item.status !== 'sent');
+            this.persist();
+        },
+
+        clearAllLocal() {
+            this.items = [];
+            this.lastFlushAt = null;
+            this.lastFlushError = null;
             this.persist();
         },
 
@@ -153,9 +191,49 @@ export const useQueueStore = defineStore('queue', {
             this.flushing = true;
             this.lastFlushError = null;
             const started = performance.now();
+            const authStore = useAuthStore();
 
             try {
-                const operations = candidates.map((item) => {
+                const connected = await networkAdapter.isConnected();
+                if (!connected) {
+                    const message = 'Offline: queue flush deferred until connectivity is restored.';
+                    this.lastFlushError = message;
+
+                    for (const item of candidates) {
+                        this.markFailed(item.id, message, 'offline');
+                    }
+
+                    return {
+                        flushed: 0,
+                        skipped: false,
+                        blocked: candidates.length,
+                    };
+                }
+
+                const authBlocked = candidates.filter(
+                    (item) => item.requires_auth && !authStore.hasToken
+                );
+                const blockedIds = new Set(authBlocked.map((item) => item.id));
+
+                for (const item of authBlocked) {
+                    this.markFailed(
+                        item.id,
+                        'Authentication required before this queue item can sync.',
+                        'auth_required'
+                    );
+                }
+
+                const ready = candidates.filter((item) => !blockedIds.has(item.id));
+                if (ready.length === 0) {
+                    this.lastFlushError = 'Queue has auth-required items. Sign in to continue sync.';
+                    return {
+                        flushed: 0,
+                        skipped: false,
+                        blocked: authBlocked.length,
+                    };
+                }
+
+                const operations = ready.map((item) => {
                     const payload = item.payload || {};
 
                     return {
@@ -171,7 +249,7 @@ export const useQueueStore = defineStore('queue', {
                     (response.results || []).map((result) => [result.client_id, result])
                 );
 
-                for (const item of candidates) {
+                for (const item of ready) {
                     const clientId = item.payload?.client_id || item.id;
                     const syncResult = resultMap.get(clientId);
 
@@ -190,15 +268,27 @@ export const useQueueStore = defineStore('queue', {
                 });
 
                 return {
-                    flushed: operations.length,
+                    flushed: ready.length,
                     skipped: false,
                 };
             } catch (error) {
-                const message = error?.message || 'Queue flush failed.';
+                const message = normalizeErrorMessage(error, 'Queue flush failed.');
                 this.lastFlushError = message;
 
-                for (const item of candidates) {
-                    this.markFailed(item.id, message);
+                if (error?.status === 401) {
+                    for (const item of candidates) {
+                        this.markFailed(
+                            item.id,
+                            'Authentication required before this queue item can sync.',
+                            'auth_required'
+                        );
+                    }
+
+                    await authStore.forceLogout('API returned 401 during queue sync. Continuing in guest mode.');
+                } else {
+                    for (const item of candidates) {
+                        this.markFailed(item.id, message);
+                    }
                 }
 
                 return {

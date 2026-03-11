@@ -2,7 +2,9 @@
     <section class="stack">
         <article class="card">
             <h2>Results</h2>
-            <p class="muted">Benchmark session summary used to compare NativePHP runtime behavior against React Native requirements.</p>
+            <p class="muted">
+                Aggregates telemetry so you can compare startup, media, queue, and lifecycle behavior against your React Native baseline requirements.
+            </p>
 
             <div class="row wrap">
                 <button class="btn" @click="reload">Refresh Results</button>
@@ -48,7 +50,7 @@
                 <li>Native API coverage for features you need in production.</li>
                 <li>Windows-first developer workflow (Jump + Android USB + packaging pipeline).</li>
                 <li>Offline and queue reliability under network transitions.</li>
-                <li>Media capture and upload latency in your target devices.</li>
+                <li>Media capture/upload latency under real network conditions.</li>
                 <li>Plugin maturity risk for premium capabilities (geolocation/push/scanner).</li>
             </ul>
         </article>
@@ -80,7 +82,10 @@ function reload() {
 }
 
 function exportJson() {
-    fileAdapter.downloadJson('nativephp-mobile-benchmark.json', summary.session);
+    fileAdapter.downloadJson('nativephp-mobile-benchmark.json', {
+        session: summary.session,
+        rows: summary.rows,
+    });
 }
 
 async function shareGuide() {

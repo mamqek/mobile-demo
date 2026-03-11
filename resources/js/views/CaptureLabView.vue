@@ -1,9 +1,23 @@
 <template>
     <section class="stack">
+        <article class="card" v-if="!hasInspections">
+            <h3>No Inspections Available</h3>
+            <p class="muted">
+                Capture uploads require a target inspection. In guest/offline mode, you can create a local sample inspection and continue testing immediately.
+            </p>
+
+            <div class="row wrap">
+                <button class="btn" @click="createQuickInspection" :disabled="quickCreating">
+                    {{ quickCreating ? 'Creating...' : 'Create Local Sample Inspection' }}
+                </button>
+                <RouterLink class="btn btn-outline" to="/inspection">Open Inspection Detail</RouterLink>
+            </div>
+        </article>
+
         <article class="card">
             <h2>Capture Lab</h2>
             <p class="muted">
-                Exercises camera, microphone, picker/file I/O, and attachment upload. Measurements are recorded to telemetry.
+                Benchmarks camera/audio/file workflows. Artifacts persist across tab switches and app restarts as metadata.
             </p>
 
             <label>
@@ -30,6 +44,7 @@
             </div>
 
             <p class="muted">Audio state: <strong>{{ recordingState }}</strong></p>
+            <p class="muted">Persisted artifacts: <strong>{{ captureLabStore.artifactCount }}</strong></p>
 
             <p class="error" v-if="errorMessage">{{ errorMessage }}</p>
             <p class="muted" v-if="statusMessage">{{ statusMessage }}</p>
@@ -67,13 +82,22 @@
                     <div class="row between">
                         <div>
                             <strong>{{ artifact.kind.toUpperCase() }}</strong>
-                            <small class="muted">{{ artifact.source }} | {{ artifact.fileName || artifact.path || 'no-path' }}</small>
+                            <small class="muted">{{ artifact.source }} | {{ artifact.file_name || artifact.path || 'no-path' }}</small>
                         </div>
-                        <span class="badge" :class="artifact.uploadStateClass">{{ artifact.uploadState }}</span>
+                        <span class="badge" :class="artifact.upload_state_class">{{ artifact.upload_state }}</span>
                     </div>
 
+                    <p class="muted">
+                        restorable: {{ artifact.restorable ? 'yes' : 'no' }} |
+                        captured: {{ artifact.created_at }}
+                    </p>
+
+                    <p class="error" v-if="artifactInlineMessage(artifact)">{{ artifactInlineMessage(artifact) }}</p>
+
                     <div class="row wrap">
-                        <button class="btn" @click="uploadArtifact(artifact)">Upload</button>
+                        <button class="btn" @click="uploadArtifact(artifact)" :disabled="isUploadDisabled(artifact)">
+                            {{ artifact.upload_state === 'uploading' ? 'Uploading...' : 'Upload' }}
+                        </button>
                         <button class="btn btn-outline" @click="removeArtifact(artifact.id)">Remove</button>
                     </div>
                 </div>
@@ -83,19 +107,33 @@
 </template>
 
 <script setup>
-import { computed, onMounted, reactive, ref } from 'vue';
-import {
-    cameraAdapter,
-    fileAdapter,
-    microphoneAdapter,
-} from '@/adapters';
+import { computed, onMounted, reactive, ref, watch } from 'vue';
+import { RouterLink } from 'vue-router';
+import { cameraAdapter, fileAdapter, microphoneAdapter } from '@/adapters';
+import { useAuthStore } from '@/stores/auth';
+import { useCaptureLabStore } from '@/stores/captureLab';
 import { useInspectionsStore } from '@/stores/inspections';
 import { trackTelemetry } from '@/services/telemetryService';
+import { normalizeErrorMessage } from '@/utils/normalizeErrorMessage';
 
+const NON_RESTORABLE_WEB_FILE_MESSAGE =
+    'Web file handles cannot be restored after app restart. Re-capture or pick again.';
+
+const authStore = useAuthStore();
+const captureLabStore = useCaptureLabStore();
 const inspectionsStore = useInspectionsStore();
 
-const selectedInspectionId = ref('');
-const artifacts = ref([]);
+const artifacts = computed(() => captureLabStore.artifacts);
+const hasInspections = computed(() => inspectionsStore.items.length > 0);
+
+const selectedInspectionId = computed({
+    get: () => captureLabStore.selectedInspectionId || '',
+    set: (value) => {
+        captureLabStore.setSelectedInspection(value || null);
+    },
+});
+
+const quickCreating = ref(false);
 const errorMessage = ref('');
 const statusMessage = ref('');
 const recordingState = ref('idle');
@@ -108,41 +146,23 @@ const fileProbe = reactive({
 
 const fileProbeResult = ref('');
 
-const uploadStateClassMap = {
-    ready: 'badge',
-    uploaded: 'badge-ok',
-    queued: 'badge-warn',
-    failed: 'badge-warn',
-};
-
 onMounted(async () => {
-    if (inspectionsStore.items.length === 0) {
+    inspectionsStore.initializeCache();
+    captureLabStore.initialize();
+
+    if (inspectionsStore.items.length === 0 || authStore.isAuthenticated) {
         await inspectionsStore.fetchInspections();
     }
 
-    if (inspectionsStore.items.length > 0) {
-        selectedInspectionId.value = inspectionsStore.items[0].id;
-    }
+    captureLabStore.ensureSelectedInspection(inspectionsStore.items);
 });
 
-function makeArtifact({ kind, source, file = null, path = null, fileName = null, mimeType = null, meta = {} }) {
-    const id = crypto.randomUUID ? crypto.randomUUID() : `artifact-${Date.now()}-${Math.random()}`;
-
-    return {
-        id,
-        kind,
-        source,
-        file,
-        path,
-        fileName,
-        mimeType,
-        createdAt: new Date().toISOString(),
-        createdAtMs: Date.now(),
-        meta,
-        uploadState: 'ready',
-        uploadStateClass: uploadStateClassMap.ready,
-    };
-}
+watch(
+    () => inspectionsStore.items.map((inspection) => String(inspection.id)).join('|'),
+    () => {
+        captureLabStore.ensureSelectedInspection(inspectionsStore.items);
+    }
+);
 
 function setStatus(message = '', error = '') {
     statusMessage.value = message;
@@ -150,7 +170,43 @@ function setStatus(message = '', error = '') {
 }
 
 function removeArtifact(id) {
-    artifacts.value = artifacts.value.filter((artifact) => artifact.id !== id);
+    captureLabStore.removeArtifact(id);
+}
+
+function artifactInlineMessage(artifact) {
+    if (!selectedInspectionId.value) {
+        return 'Select an inspection before uploading.';
+    }
+
+    if (artifact.upload_state === 'needs_recapture') {
+        return artifact.upload_error || NON_RESTORABLE_WEB_FILE_MESSAGE;
+    }
+
+    if (artifact.upload_state === 'failed' || artifact.upload_state === 'queued') {
+        return artifact.upload_error || '';
+    }
+
+    return '';
+}
+
+function isUploadDisabled(artifact) {
+    return !selectedInspectionId.value || artifact.upload_state === 'uploading' || artifact.upload_state === 'needs_recapture';
+}
+
+async function createQuickInspection() {
+    quickCreating.value = true;
+    setStatus();
+
+    try {
+        const result = await inspectionsStore.createSampleInspection('capture_lab_quick_create');
+        captureLabStore.ensureSelectedInspection(inspectionsStore.items);
+        captureLabStore.setSelectedInspection(result?.data?.id || null);
+        setStatus(`Sample inspection created in ${result.mode} mode and selected.`);
+    } catch (error) {
+        setStatus('', normalizeErrorMessage(error, 'Unable to create sample inspection.'));
+    } finally {
+        quickCreating.value = false;
+    }
 }
 
 async function capturePhoto() {
@@ -169,20 +225,19 @@ async function capturePhoto() {
             source: result.source,
         });
 
-        artifacts.value.unshift(
-            makeArtifact({
-                kind: 'photo',
-                source: result.source,
-                file: result.file || null,
-                path: result.path || null,
-                fileName: result.fileName || 'captured-photo.jpg',
-                mimeType: result.mimeType || 'image/jpeg',
-            })
-        );
+        captureLabStore.addArtifact({
+            kind: 'photo',
+            source: result.source,
+            file: result.file || null,
+            path: result.path || null,
+            fileName: result.fileName || 'captured-photo.jpg',
+            mimeType: result.mimeType || 'image/jpeg',
+            createdAtMs: Date.now(),
+        });
 
         setStatus(`Photo captured in ${elapsed}ms.`);
     } catch (error) {
-        setStatus('', error?.message || 'Photo capture failed.');
+        setStatus('', normalizeErrorMessage(error, 'Photo capture failed.'));
     }
 }
 
@@ -202,20 +257,19 @@ async function recordVideo() {
             source: result.source,
         });
 
-        artifacts.value.unshift(
-            makeArtifact({
-                kind: 'file',
-                source: result.source,
-                file: result.file || null,
-                path: result.path || null,
-                fileName: result.fileName || 'captured-video.mp4',
-                mimeType: result.mimeType || 'video/mp4',
-            })
-        );
+        captureLabStore.addArtifact({
+            kind: 'file',
+            source: result.source,
+            file: result.file || null,
+            path: result.path || null,
+            fileName: result.fileName || 'captured-video.mp4',
+            mimeType: result.mimeType || 'video/mp4',
+            createdAtMs: Date.now(),
+        });
 
         setStatus(`Video captured in ${elapsed}ms.`);
     } catch (error) {
-        setStatus('', error?.message || 'Video recording failed.');
+        setStatus('', normalizeErrorMessage(error, 'Video recording failed.'));
     }
 }
 
@@ -259,18 +313,17 @@ async function stopAudio() {
     recordingState.value = 'idle';
     recordingStartedAt.value = null;
 
-    artifacts.value.unshift(
-        makeArtifact({
-            kind: 'audio',
-            source: result.source,
-            path: result.path,
-            fileName: 'recording.m4a',
-            mimeType: result.mimeType || 'audio/m4a',
-            meta: {
-                recording_duration_ms: duration,
-            },
-        })
-    );
+    captureLabStore.addArtifact({
+        kind: 'audio',
+        source: result.source,
+        path: result.path || null,
+        fileName: 'recording.m4a',
+        mimeType: result.mimeType || 'audio/m4a',
+        createdAtMs: Date.now(),
+        meta: {
+            recording_duration_ms: duration,
+        },
+    });
 
     await trackTelemetry('audio_record_ms', duration, {
         source: result.source,
@@ -289,19 +342,18 @@ async function pickFile() {
             return;
         }
 
-        artifacts.value.unshift(
-            makeArtifact({
-                kind: 'file',
-                source: 'web',
-                file,
-                fileName: file.name,
-                mimeType: file.type || 'application/octet-stream',
-            })
-        );
+        captureLabStore.addArtifact({
+            kind: 'file',
+            source: 'web',
+            file,
+            fileName: file.name,
+            mimeType: file.type || 'application/octet-stream',
+            createdAtMs: Date.now(),
+        });
 
         setStatus(`Picked ${file.name}.`);
     } catch (error) {
-        setStatus('', error?.message || 'File picking failed.');
+        setStatus('', normalizeErrorMessage(error, 'File picking failed.'));
     }
 }
 
@@ -319,26 +371,38 @@ function toAttachmentType(kind) {
 
 async function uploadArtifact(artifact) {
     if (!selectedInspectionId.value) {
-        setStatus('', 'Select an inspection first.');
+        captureLabStore.setUploadState(artifact.id, 'failed', 'Select an inspection first before upload.');
+        return;
+    }
+
+    if (artifact.upload_state === 'needs_recapture') {
+        return;
+    }
+
+    const runtimeFile = captureLabStore.getRuntimeFile(artifact.id);
+    if (artifact.source === 'web' && !runtimeFile) {
+        captureLabStore.setUploadState(artifact.id, 'needs_recapture', NON_RESTORABLE_WEB_FILE_MESSAGE);
         return;
     }
 
     setStatus(`Uploading ${artifact.kind}...`);
-
+    captureLabStore.setUploadState(artifact.id, 'uploading', null);
     const started = performance.now();
-    artifact.uploadState = 'uploading';
-    artifact.uploadStateClass = 'badge';
 
     try {
         const response = await inspectionsStore.uploadAttachment(selectedInspectionId.value, {
             type: toAttachmentType(artifact.kind),
-            file: artifact.file,
+            file: artifact.source === 'web' ? runtimeFile : null,
             filePath: artifact.path,
-            fileName: artifact.fileName,
+            fileName: artifact.file_name,
+            source: artifact.source,
             meta: {
+                artifact_id: artifact.id,
                 kind: artifact.kind,
                 source: artifact.source,
-                captured_at: artifact.createdAt,
+                restorable: artifact.restorable,
+                artifact_path: artifact.path || null,
+                captured_at: artifact.created_at,
                 ...artifact.meta,
             },
         });
@@ -350,26 +414,32 @@ async function uploadArtifact(artifact) {
         });
 
         if (artifact.kind === 'photo') {
-            await trackTelemetry('camera_capture_to_upload_ms', Date.now() - artifact.createdAtMs, {
+            await trackTelemetry('camera_capture_to_upload_ms', Date.now() - artifact.created_at_ms, {
                 mode: response.mode,
             });
         }
 
         if (artifact.kind === 'audio') {
-            await trackTelemetry('audio_record_to_upload_ms', Date.now() - artifact.createdAtMs, {
+            await trackTelemetry('audio_record_to_upload_ms', Date.now() - artifact.created_at_ms, {
                 mode: response.mode,
             });
         }
 
-        artifact.uploadState = response.mode === 'online' ? 'uploaded' : 'queued';
-        artifact.uploadStateClass =
-            response.mode === 'online' ? uploadStateClassMap.uploaded : uploadStateClassMap.queued;
+        if (response.mode === 'queued') {
+            captureLabStore.setUploadState(
+                artifact.id,
+                'queued',
+                'Upload queued locally. Sign in and flush queue to sync.'
+            );
+        } else {
+            captureLabStore.setUploadState(artifact.id, 'uploaded', null);
+        }
 
         setStatus(`${artifact.kind} upload ${response.mode} (${elapsed}ms).`);
     } catch (error) {
-        artifact.uploadState = 'failed';
-        artifact.uploadStateClass = uploadStateClassMap.failed;
-        setStatus('', error?.message || 'Upload failed.');
+        const message = normalizeErrorMessage(error, 'Upload failed.');
+        captureLabStore.setUploadState(artifact.id, 'failed', message);
+        setStatus('', message);
     }
 }
 

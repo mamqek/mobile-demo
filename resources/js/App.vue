@@ -1,11 +1,15 @@
 <template>
     <AppShell>
-        <section class="status-strip" v-if="authStore.isAuthenticated">
+        <section class="status-strip">
             <span :class="runtimeStore.networkStatus.connected ? 'badge badge-ok' : 'badge badge-warn'">
                 {{ runtimeStore.networkStatus.connected ? 'Online' : 'Offline' }}
             </span>
             <span class="badge">Platform: {{ runtimeStore.platform }}</span>
+            <span class="badge" :class="authStore.isAuthenticated ? 'badge-ok' : 'badge-warn'">
+                Mode: {{ authStore.isAuthenticated ? 'Authenticated' : 'Guest' }}
+            </span>
             <span class="badge">Queue: {{ queueStore.pendingCount }}</span>
+            <span class="badge">Session: {{ authStore.sessionState }}</span>
         </section>
 
         <RouterView />
@@ -31,6 +35,7 @@ const inspectionsStore = useInspectionsStore();
 
 onMounted(async () => {
     queueStore.initialize();
+    inspectionsStore.initializeCache();
     await runtimeStore.initialize();
 
     if (authStore.isAuthenticated) {
@@ -43,10 +48,13 @@ onMounted(async () => {
 });
 
 watch(
-    () => [runtimeStore.networkStatus.connected, authStore.isAuthenticated],
-    async ([connected, authenticated]) => {
-        if (connected && authenticated) {
+    () => [runtimeStore.networkStatus.connected, authStore.isAuthenticated, queueStore.pendingCount],
+    async ([connected, authenticated, pendingCount]) => {
+        if (connected && pendingCount > 0) {
             await queueStore.flush();
+        }
+
+        if (connected && authenticated) {
             await inspectionsStore.fetchInspections();
         }
     },

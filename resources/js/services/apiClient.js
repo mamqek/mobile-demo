@@ -42,6 +42,15 @@ function extractErrorMessage(error, fallback = 'Request failed.') {
     return fallback;
 }
 
+function toApiError(error, fallback = 'Request failed.') {
+    const wrapped = new Error(extractErrorMessage(error, fallback));
+    wrapped.status = error?.response?.status ?? null;
+    wrapped.code = error?.code ?? null;
+    wrapped.details = error?.response?.data ?? null;
+    wrapped.isNetworkError = !error?.response;
+    return wrapped;
+}
+
 export function setApiToken(token) {
     if (token) {
         client.defaults.headers.common.Authorization = `Bearer ${token}`;
@@ -89,7 +98,7 @@ export const apiClient = {
             const response = await client.post('/auth/login', payload);
             return response.data;
         } catch (error) {
-            throw new Error(extractErrorMessage(error, 'Login failed.'));
+            throw toApiError(error, 'Login failed.');
         }
     },
 
@@ -98,7 +107,7 @@ export const apiClient = {
             const response = await client.post('/auth/logout');
             return response.data;
         } catch (error) {
-            throw new Error(extractErrorMessage(error, 'Logout failed.'));
+            throw toApiError(error, 'Logout failed.');
         }
     },
 
@@ -107,7 +116,7 @@ export const apiClient = {
             const response = await client.get('/me');
             return response.data;
         } catch (error) {
-            throw new Error(extractErrorMessage(error, 'Unable to load current user.'));
+            throw toApiError(error, 'Unable to load current user.');
         }
     },
 
@@ -116,7 +125,7 @@ export const apiClient = {
             const response = await client.get('/inspections');
             return response.data;
         } catch (error) {
-            throw new Error(extractErrorMessage(error, 'Unable to fetch inspections.'));
+            throw toApiError(error, 'Unable to fetch inspections.');
         }
     },
 
@@ -125,7 +134,7 @@ export const apiClient = {
             const response = await client.post('/inspections', payload);
             return response.data;
         } catch (error) {
-            throw new Error(extractErrorMessage(error, 'Unable to create inspection.'));
+            throw toApiError(error, 'Unable to create inspection.');
         }
     },
 
@@ -153,7 +162,7 @@ export const apiClient = {
 
             return response.data;
         } catch (error) {
-            throw new Error(extractErrorMessage(error, 'Unable to upload attachment.'));
+            throw toApiError(error, 'Unable to upload attachment.');
         }
     },
 
@@ -162,7 +171,7 @@ export const apiClient = {
             const response = await client.post('/sync/batch', { operations });
             return response.data;
         } catch (error) {
-            throw new Error(extractErrorMessage(error, 'Batch sync failed.'));
+            throw toApiError(error, 'Batch sync failed.');
         }
     },
 
@@ -171,7 +180,7 @@ export const apiClient = {
             const response = await client.post('/bench/telemetry', payload);
             return response.data;
         } catch (error) {
-            throw new Error(extractErrorMessage(error, 'Telemetry upload failed.'));
+            throw toApiError(error, 'Telemetry upload failed.');
         }
     },
 };

@@ -25,8 +25,9 @@ configureTelemetry(() => ({
 }));
 
 setUnauthorizedHandler(() => {
-    void authStore.forceLogout('API returned 401. Please login again.');
-    void router.replace('/auth');
+    if (authStore.hasToken) {
+        void authStore.forceLogout('API returned 401. Switched to guest mode.');
+    }
 });
 
 await authStore.bootstrap();

@@ -2,7 +2,9 @@
     <section class="stack">
         <article class="card">
             <h2>Inspection Detail</h2>
-            <p class="muted">Creates a new inspection via API when online, or adds an offline queue item when disconnected.</p>
+            <p class="muted">
+                Creates inspection records immediately when authenticated and online; otherwise stores local draft + queued sync item to benchmark offline durability.
+            </p>
 
             <form class="stack" @submit.prevent="createInspection">
                 <label>
@@ -72,6 +74,8 @@ const selectedInspection = computed(() => {
 });
 
 onMounted(async () => {
+    inspectionsStore.initializeCache();
+
     if (inspectionsStore.items.length === 0) {
         await inspectionsStore.fetchInspections();
     }

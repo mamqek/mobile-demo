@@ -2,12 +2,18 @@
     <section class="stack">
         <article class="card">
             <h2>Dashboard</h2>
-            <p class="muted">Backend and mobile client communicate only through API calls (no shared DB/session).</p>
+            <p class="muted">
+                This screen benchmarks baseline app responsiveness and connectivity transitions while the mobile client talks to backend only through API.
+            </p>
 
             <div class="metrics-grid">
                 <div>
                     <strong>{{ runtimeStore.networkStatus.connected ? 'Online' : 'Offline' }}</strong>
                     <p class="muted">Network: {{ runtimeStore.networkStatus.type }}</p>
+                </div>
+                <div>
+                    <strong>{{ authStore.isAuthenticated ? 'Auth' : 'Guest' }}</strong>
+                    <p class="muted">Session Mode</p>
                 </div>
                 <div>
                     <strong>{{ queueStore.pendingCount }}</strong>
@@ -57,15 +63,18 @@ import { RouterLink } from 'vue-router';
 import { useInspectionsStore } from '@/stores/inspections';
 import { useQueueStore } from '@/stores/queue';
 import { useRuntimeStore } from '@/stores/runtime';
+import { useAuthStore } from '@/stores/auth';
 
 const inspectionsStore = useInspectionsStore();
 const queueStore = useQueueStore();
 const runtimeStore = useRuntimeStore();
+const authStore = useAuthStore();
 
 onMounted(async () => {
     queueStore.initialize();
+    inspectionsStore.initializeCache();
 
-    if (inspectionsStore.items.length === 0) {
+    if (inspectionsStore.items.length === 0 || authStore.isAuthenticated) {
         await inspectionsStore.fetchInspections();
     }
 });

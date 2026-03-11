@@ -1,8 +1,8 @@
 <template>
     <section class="card narrow">
-        <h2>Auth</h2>
+        <h2>Auth Sample</h2>
         <p class="muted">
-            This app uses Laravel Sanctum bearer tokens. Credentials are saved in secure storage when native APIs are available.
+            This benchmark runs in guest mode by default. Sign-in is optional and demonstrates Sanctum token auth persistence.
         </p>
 
         <form class="stack" @submit.prevent="submitLogin">
@@ -24,12 +24,19 @@
             <button class="btn" :disabled="authStore.loading">
                 {{ authStore.loading ? 'Signing In...' : 'Sign In' }}
             </button>
+            <button class="btn btn-outline" type="button" @click="continueGuest" :disabled="authStore.loading">
+                Continue As Guest
+            </button>
 
             <p class="error" v-if="authStore.error">{{ authStore.error }}</p>
         </form>
 
         <p class="muted">
             Demo backend seed user: <code>user@example.com</code> / <code>secret1234</code>
+        </p>
+        <p class="muted">
+            Session state: <code>{{ authStore.sessionState }}</code> | Mode:
+            <code>{{ authStore.mode }}</code>
         </p>
     </section>
 </template>
@@ -57,6 +64,13 @@ async function submitLogin() {
         deviceName: form.deviceName,
     });
 
+    if (ok) {
+        await router.replace('/dashboard');
+    }
+}
+
+async function continueGuest() {
+    const ok = await authStore.continueAsGuest();
     if (ok) {
         await router.replace('/dashboard');
     }

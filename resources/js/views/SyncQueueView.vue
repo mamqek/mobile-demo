@@ -2,7 +2,9 @@
     <section class="stack">
         <article class="card">
             <h2>Sync Queue</h2>
-            <p class="muted">Persistent local queue with retry/backoff and manual flush controls.</p>
+            <p class="muted">
+                Demonstrates local-first reliability: queued operations survive app restarts, track retry/backoff, and report whether a failure is from offline or missing auth.
+            </p>
 
             <div class="row wrap">
                 <button class="btn" @click="addSampleItem">Add Sample Queue Item</button>
@@ -13,6 +15,7 @@
             </div>
 
             <p class="muted" v-if="queueStore.lastFlushAt">Last flush: {{ queueStore.lastFlushAt }}</p>
+            <p class="muted">Current auth mode: <code>{{ authStore.mode }}</code></p>
             <p class="error" v-if="queueStore.lastFlushError">{{ queueStore.lastFlushError }}</p>
         </article>
 
@@ -32,8 +35,12 @@
                     </div>
 
                     <p class="muted">
-                        retries: {{ item.retry_count }} | created: {{ item.created_at }}
+                        retries: {{ item.retry_count }} | requires_auth: {{ item.requires_auth ? 'yes' : 'no' }} | created: {{ item.created_at }}
                     </p>
+                    <p class="muted" v-if="item.blocked_reason">
+                        blocked_reason: <code>{{ item.blocked_reason }}</code> ({{ blockedReasonText(item.blocked_reason) }})
+                    </p>
+                    <p class="error" v-if="item.last_error">{{ item.last_error }}</p>
 
                     <pre class="code-block">{{ formatPayload(item.payload) }}</pre>
 
@@ -49,8 +56,10 @@
 <script setup>
 import { onMounted } from 'vue';
 import { useQueueStore } from '@/stores/queue';
+import { useAuthStore } from '@/stores/auth';
 
 const queueStore = useQueueStore();
+const authStore = useAuthStore();
 
 onMounted(() => {
     queueStore.initialize();
@@ -66,6 +75,18 @@ function statusClass(status) {
     }
 
     return '';
+}
+
+function blockedReasonText(reason) {
+    if (reason === 'auth_required') {
+        return 'Sign in from Auth Sample to send this item.';
+    }
+
+    if (reason === 'offline') {
+        return 'Reconnect network and retry.';
+    }
+
+    return 'No block.';
 }
 
 function addSampleItem() {

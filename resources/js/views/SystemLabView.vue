@@ -2,7 +2,9 @@
     <section class="stack">
         <article class="card">
             <h2>System Lab</h2>
-            <p class="muted">Device info, haptics, dialogs, browser, share sheet, and premium API stubs.</p>
+            <p class="muted">
+                Benchmarks non-media native integrations: lifecycle, connectivity transitions, device actions, dialogs, browser hand-off, and premium capability diagnostics.
+            </p>
 
             <div class="row wrap">
                 <button class="btn" @click="refreshDeviceInfo">Refresh Device Info</button>
@@ -54,6 +56,9 @@
 
         <article class="card">
             <h3>Premium API Stubs</h3>
+            <p class="muted">
+                These checks intentionally return structured "unsupported/config missing" diagnostics. They are extension points, not runtime blockers.
+            </p>
             <div class="row wrap">
                 <button class="btn btn-outline" @click="checkPremiumStubs">Run Stub Checks</button>
             </div>
@@ -75,6 +80,7 @@ import {
     systemAdapter,
 } from '@/adapters';
 import { useRuntimeStore } from '@/stores/runtime';
+import { normalizeErrorMessage } from '@/utils/normalizeErrorMessage';
 
 const runtimeStore = useRuntimeStore();
 
@@ -88,73 +94,117 @@ function setFeedback(message = '', error = '') {
 }
 
 async function refreshDeviceInfo() {
-    await runtimeStore.refreshDeviceInfo();
-    setFeedback('Device information refreshed.');
+    try {
+        await runtimeStore.refreshDeviceInfo();
+        setFeedback('Device information refreshed.');
+    } catch (error) {
+        setFeedback('', normalizeErrorMessage(error, 'Unable to refresh device info.'));
+    }
 }
 
 async function vibrate() {
-    const ok = await deviceAdapter.vibrate();
-    setFeedback(ok ? 'Vibration triggered.' : '', ok ? '' : 'Vibration not supported.');
+    try {
+        const ok = await deviceAdapter.vibrate();
+        setFeedback(ok ? 'Vibration triggered.' : '', ok ? '' : 'Vibration not supported.');
+    } catch (error) {
+        setFeedback('', normalizeErrorMessage(error, 'Unable to trigger vibration.'));
+    }
 }
 
 async function toggleFlashlight() {
-    const result = await deviceAdapter.flashlight();
-    if (result?.success) {
-        setFeedback(`Flashlight state: ${result.state ? 'on' : 'off'}`);
-        return;
-    }
+    try {
+        const result = await deviceAdapter.flashlight();
+        if (result?.success) {
+            setFeedback(`Flashlight state: ${result.state ? 'on' : 'off'}`);
+            return;
+        }
 
-    setFeedback('', 'Flashlight call failed or unsupported.');
+        setFeedback('', 'Flashlight call failed or unsupported.');
+    } catch (error) {
+        setFeedback('', normalizeErrorMessage(error, 'Flashlight call failed.'));
+    }
 }
 
 async function showAlert() {
-    await dialogAdapter.alert('System Lab', 'Alert and dialog functionality is working.');
-    setFeedback('Alert requested.');
+    try {
+        await dialogAdapter.alert('System Lab', 'Alert and dialog functionality is working.');
+        setFeedback('Alert requested.');
+    } catch (error) {
+        setFeedback('', normalizeErrorMessage(error, 'Unable to show alert.'));
+    }
 }
 
 async function showToast() {
-    await dialogAdapter.toast('Native toast requested from System Lab.', 'short');
-    setFeedback('Toast requested.');
+    try {
+        await dialogAdapter.toast('Native toast requested from System Lab.', 'short');
+        setFeedback('Toast requested.');
+    } catch (error) {
+        setFeedback('', normalizeErrorMessage(error, 'Unable to show toast.'));
+    }
 }
 
 async function openSettings() {
-    const ok = await systemAdapter.openAppSettings();
-    setFeedback(ok ? 'Opened app settings.' : '', ok ? '' : 'Open settings unsupported in web mode.');
+    try {
+        const ok = await systemAdapter.openAppSettings();
+        setFeedback(ok ? 'Opened app settings.' : '', ok ? '' : 'Open settings unsupported in web mode.');
+    } catch (error) {
+        setFeedback('', normalizeErrorMessage(error, 'Unable to open app settings.'));
+    }
 }
 
 async function openExternalBrowser() {
-    await browserAdapter.openExternal('https://nativephp.com/docs/mobile');
-    setFeedback('External browser opened.');
+    try {
+        await browserAdapter.openExternal('https://nativephp.com/docs/mobile');
+        setFeedback('External browser opened.');
+    } catch (error) {
+        setFeedback('', normalizeErrorMessage(error, 'Unable to open external browser.'));
+    }
 }
 
 async function openInAppBrowser() {
-    await browserAdapter.openInApp('https://laravel.com/docs');
-    setFeedback('In-app browser requested.');
+    try {
+        await browserAdapter.openInApp('https://laravel.com/docs');
+        setFeedback('In-app browser requested.');
+    } catch (error) {
+        setFeedback('', normalizeErrorMessage(error, 'Unable to open in-app browser.'));
+    }
 }
 
 async function shareSummary() {
-    const ok = await shareAdapter.shareUrl(
-        'NativePHP Mobile Lab',
-        'Testing NativePHP mobile capabilities',
-        'https://nativephp.com/docs/mobile'
-    );
+    try {
+        const ok = await shareAdapter.shareUrl(
+            'NativePHP Mobile Lab',
+            'Testing NativePHP mobile capabilities',
+            'https://nativephp.com/docs/mobile'
+        );
 
-    setFeedback(ok ? 'Share sheet requested.' : '', ok ? '' : 'Sharing unsupported.');
+        setFeedback(ok ? 'Share sheet requested.' : '', ok ? '' : 'Sharing unsupported.');
+    } catch (error) {
+        setFeedback('', normalizeErrorMessage(error, 'Unable to open share sheet.'));
+    }
 }
 
 async function checkPremiumStubs() {
-    const [geo, push, scanner] = await Promise.all([
-        geolocationAdapter.check(),
-        pushAdapter.check(),
-        scannerAdapter.check(),
-    ]);
+    try {
+        const [geo, push, scanner] = await Promise.all([
+            geolocationAdapter.check(),
+            pushAdapter.check(),
+            scannerAdapter.check(),
+        ]);
 
-    premiumReport.value = JSON.stringify({
-        geolocation: geo,
-        push,
-        scanner,
-    }, null, 2);
+        premiumReport.value = JSON.stringify(
+            {
+                geolocation: geo,
+                push,
+                scanner,
+            },
+            null,
+            2
+        );
 
-    setFeedback('Premium stubs checked.');
+        setFeedback('Premium stub diagnostics refreshed.');
+    } catch (error) {
+        setFeedback('', normalizeErrorMessage(error, 'Unable to run premium stub checks.'));
+    }
 }
 </script>
